@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Videa letöltő</title>
+<style>
+  :root { --bg:#f6f5f1; --card:#fff; --ink:#1d1d1b; --muted:#6b6a64; --line:#e3e1da; --accent:#0a7f4f; --accent-ink:#fff; --err:#b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151614; --card:#1f201d; --ink:#ecebe6; --muted:#a3a29b; --line:#33342f; --accent:#3fbf86; --accent-ink:#0b1a12; --err:#ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:760px; margin:0 auto; padding:48px 20px 64px; }
+  h1 { font-size:2rem; margin:0 0 4px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  form { display:flex; gap:8px; }
+  input[type=text], input[type=url] { flex:1; min-width:0; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); font:inherit; }
+  input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button, .btn { padding:12px 18px; border:0; border-radius:10px; background:var(--accent); color:var(--accent-ink); font:inherit; font-weight:600; cursor:pointer; text-decoration:none; display:inline-block; white-space:nowrap; }
+  button.ghost, .btn.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); font-weight:500; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .status { margin:16px 0 0; min-height:1.5em; color:var(--muted); }
+  .status.err { color:var(--err); }
+  .card { margin-top:24px; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .head { display:flex; gap:16px; padding:16px; align-items:center; }
+  .head img { width:160px; aspect-ratio:16/9; object-fit:cover; border-radius:8px; background:var(--line); flex:none; }
+  .head h2 { font-size:1.15rem; margin:0 0 4px; }
+  .meta { color:var(--muted); font-size:.9rem; }
+  .src { display:flex; align-items:center; gap:10px; padding:12px 16px; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .src .q { font-weight:700; min-width:64px; }
+  .src .info { color:var(--muted); font-size:.9rem; flex:1; }
+  .hint { color:var(--muted); font-size:.88rem; padding:12px 16px; border-top:1px solid var(--line); }
+  details { margin-top:32px; border-top:1px solid var(--line); padding-top:16px; }
+  summary { cursor:pointer; font-weight:600; }
+  details p, details li { color:var(--muted); font-size:.95rem; }
+  code { font-family:ui-monospace, Consolas, monospace; font-size:.9em; background:var(--line); padding:1px 5px; border-radius:4px; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  footer { margin-top:40px; color:var(--muted); font-size:.85rem; }
+  @media (max-width:560px) { form { flex-direction:column; } .head { flex-direction:column; align-items:flex-start; } .head img { width:100%; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Videa letöltő</h1>
+  <p class="sub">Másold be a videa.hu videó linkjét, és válaszd ki a minőséget.</p>
+
+  <form id="f">
+    <input id="url" type="text" aria-label="Videa link" placeholder="https://videa.hu/videok/…" autocomplete="off" required>
+    <button id="go" type="submit">Keresés</button>
+  </form>
+  <p id="status" class="status" role="status"></p>
+  <div id="out"></div>
+
+  <details id="settings">
+    <summary>Beállítás: proxy cím</summary>
+    <p>A videa.hu nem engedi, hogy más oldal (pl. GitHub Pages) közvetlenül lekérje az adatait, ezért egy kis proxyra van szükség.
+       A repóban lévő <code>worker.js</code>-t tedd fel ingyen a Cloudflare Workers-re, és ide írd be a kapott címet
+       (pl. <code>https://videa-proxy.valami.workers.dev</code>).</p>
+    <div class="row">
+      <input id="proxy" type="url" placeholder="https://videa-proxy.….workers.dev">
+      <button id="saveProxy" type="button" class="ghost">Mentés</button>
+    </div>
+  </details>
+
+  <footer>Csak olyan videót tölts le, amihez jogod van (pl. saját feltöltés vagy személyes használat a jogszabályok szerint).</footer>
+</main>
+
+<script src="videa.js"></script>
+<script>
+  // Ha a repóba fix proxyt szeretnél, ide írd be (pl. 'https://videa-proxy.valami.workers.dev'):
+  const DEFAULT_PROXY = '';
+
+  const $ = (id) => document.getElementById(id);
+  const proxyInput = $('proxy');
+  const getProxy = () => (localStorage.getItem('videaProxy') || DEFAULT_PROXY).trim().replace(/\/+$/, '');
+  proxyInput.value = getProxy();
+  if (!getProxy()) $('settings').open = true;
+
+  $('saveProxy').onclick = () => {
+    localStorage.setItem('videaProxy', proxyInput.value.trim());
+    setStatus('Proxy elmentve.');
+  };
+
+  function setStatus(msg, isErr) {
+    const s = $('status');
+    s.textContent = msg;
+    s.className = 'status' + (isErr ? ' err' : '');
+  }
+
+  async function fetchVia(target) {
+    const proxy = getProxy();
+    if (!proxy) throw new Error('Először állítsd be a proxy címét lent (Beállítás).');
+    const url = proxy.includes('{url}') ? proxy.replace('{url}', encodeURIComponent(target))
+                                         : proxy + '/?url=' + encodeURIComponent(target);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('A proxy hibát adott: HTTP ' + res.status);
+    return { text: await res.text(), header: (n) => res.headers.get(n) };
+  }
+
+  const parseXml = (t) => new DOMParser().parseFromString(t, 'text/xml');
+  const fmtDur = (s) => s ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : '';
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+  function render(v) {
+    const ext = (s) => s.mimetype.includes('webm') ? 'webm' : 'mp4';
+    $('out').innerHTML = `
+      <div class="card">
+        <div class="head">
+          ${v.poster ? `<img src="${esc(v.poster)}" alt="">` : ''}
+          <div>
+            <h2>${esc(v.title || v.id)}</h2>
+            <div class="meta">${esc([v.channel, fmtDur(v.duration)].filter(Boolean).join(' · '))}</div>
+          </div>
+        </div>
+        ${v.sources.map((s, i) => `
+          <div class="src">
+            <span class="q">${esc(s.name)}</span>
+            <span class="info">${esc(ext(s).toUpperCase())}${s.width ? ` · ${s.width}×${s.height}` : ''}${s.codecs ? ` · ${esc(s.codecs)}` : ''}</span>
+            <a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Letöltés</a>
+            <button class="ghost" type="button" data-copy="${i}">Link másolása</button>
+          </div>`).join('')}
+        <div class="hint">Ha a videó a böngészőben lejátszásra nyílik meg: jobb klikk a videón → <b>Videó mentése másként…</b>
+          (telefonon: hosszan nyomva → Letöltés). A linkek kb. egy napig érvényesek.</div>
+      </div>`;
+    $('out').querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
+      await navigator.clipboard.writeText(v.sources[+b.dataset.copy].url);
+      b.textContent = 'Másolva ✓';
+      setTimeout(() => (b.textContent = 'Link másolása'), 1500);
+    });
+  }
+
+  $('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('go');
+    btn.disabled = true;
+    $('out').innerHTML = '';
+    setStatus('Videó adatainak lekérése…');
+    try {
+      const v = await Videa.extract($('url').value, fetchVia, parseXml);
+      if (!v.sources.length) throw new Error('Nem találtam letölthető forrást ehhez a videóhoz.');
+      setStatus('');
+      render(v);
+      history.replaceState(null, '', '?v=' + v.id);
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // ?v=... vagy ?url=... a címsorban automatikusan betölti
+  const q = new URLSearchParams(location.search);
+  const pre = q.get('url') || q.get('v');
+  if (pre) { $('url').value = pre; if (getProxy()) $('f').requestSubmit(); }
+</script>
+</body>
+</html>
