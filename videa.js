@@ -40,6 +40,8 @@
   }
 
   // Elfogad: teljes videa.hu/videok/... link, player link, vagy csak a 16 karakteres azonosító.
+  // Egyes videóknál az URL-beli slug nem egyezik a lejátszó-azonosítóval,
+  // ilyenkor a videó-oldal HTML-jéből olvassuk ki a valódi ID-t.
   function parseVideoId(input) {
     input = (input || '').trim();
     let m = input.match(/[?&]v=([A-Za-z0-9]{16})/);
@@ -52,12 +54,28 @@
     return null;
   }
 
+  // Visszaadja a teljes videa.hu/videok/... URL-t, ha az input ilyen, egyébként null.
+  function getFullVideoUrl(input) {
+    input = (input || '').trim();
+    const m = input.match(/(https?:\/\/videa\.hu\/videok\/[^\s?#]+)/);
+    return m ? m[1] : null;
+  }
+
   const abs = (u) => (u && u.startsWith('//') ? 'https:' + u : u);
 
   // fetchVia(url) -> Promise<{ text, header(name) }>  (proxyn keresztül a böngészőben)
   async function extract(input, fetchVia, parseXml) {
-    const id = parseVideoId(input);
-    if (!id) throw new Error('Nem találok videa videó-azonosítót a linkben.');
+    let id = parseVideoId(input);
+
+    // Ha nincs egyértelmű 16 karakteres ID, de teljes videó-link, akkor lekérjük az oldalt.
+    if (!id) {
+      const pageUrl = getFullVideoUrl(input);
+      if (!pageUrl) throw new Error('Nem találok videa videó-azonosítót a linkben.');
+      const page = await fetchVia(pageUrl);
+      const pm = page.text.match(/player\/v\/([A-Za-z0-9]{16})/);
+      if (!pm) throw new Error('Nem található lejátszó ezen az oldalon.');
+      id = pm[1];
+    }
 
     const player = await fetchVia('https://videa.hu/player?v=' + id);
     const m = player.text.match(/_xt\s*=\s*"([^"]+)"/);

@@ -2,7 +2,7 @@
 // és a böngésző számára olvashatóvá teszi az x-videa-xs fejlécet.
 // Telepítés: dash.cloudflare.com → Workers & Pages → Create → "Hello World" worker →
 // Edit code → ide másold ezt a fájlt → Deploy. A kapott *.workers.dev címet írd be az oldalon.
-const ALLOWED = /^https:\/\/videa\.hu\/player(\/xml)?\?/;
+const ALLOWED = /^https:\/\/videa\.hu\/(player(\/xml)?\?|videok\/)/;
 
 export default {
   async fetch(request) {
